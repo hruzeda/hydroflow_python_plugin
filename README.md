@@ -45,8 +45,8 @@ This a fork/rewrite of https://github.com/sistemalabgis/hydroflow that also inte
   - Se não, cria uma instância de Classificator outra de Scanner
 
   # Classificator.classifyWaterBasin
-  - Para cada uma das 3 listas de Features dos arquivos carregados
-      (hidro.features, hidro.newFeatures, limite.features):
+  - Para cada uma das 4 listas de Features dos arquivos carregados
+      (hidro.features, hidro.newFeatures, limite.features, limite.newFeatures):
 
     - Para cada Feature:
       - Para cada segmento:
@@ -88,7 +88,7 @@ This a fork/rewrite of https://github.com/sistemalabgis/hydroflow that also inte
                 scanVertex.vertex == segment.b and
                 (segment.b.isExtremity() or segment.setId == 1)
 
-          - Novamente para cada segmento, e o segmento a seguir:
+          - Para cada par de segmentos:
             - Se test for verdadeiro em ambas as posições:
               - Adiciona uma instância de Relation de tipo 0 (encosta) em
                   Classificator.topologicalRelations com ambos os segmentos

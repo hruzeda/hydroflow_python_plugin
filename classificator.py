@@ -67,12 +67,14 @@ class Classificator:
         self.scanner.addLines(self.drainage.featuresList)
         self.scanner.addLines(self.drainage.newFeaturesList)
         self.scanner.addLines(self.boundary.featuresList)
+        self.scanner.addLines(self.boundary.newFeaturesList)
         self.scanner.sortLines()
 
     def scanPlane(self) -> None:
         scanLine = self.scanner.next()
-        if scanLine:
-            previousCoord = scanLine.vertex.x
+        if scanLine is None:
+            return
+        previousCoord = scanLine.vertex.x
 
         while scanLine is not None:
             scanLineVertex = scanLine.vertex
@@ -222,26 +224,25 @@ class Classificator:
 
                 # Avaliando as relações topológicas.
                 for i in range(len(scanVertex.segments) - 1):
-                    j = i + 1
-
-                    if test[i] and test[j]:  # Encosta.
-                        self.topologicalRelations.addRelation(
-                            scanVertex.segments[i],
-                            scanVertex.segments[j],
-                            0,
-                        )
-                    elif test[i] or test[j]:  # Toca.
-                        self.topologicalRelations.addRelation(
-                            scanVertex.segments[i],
-                            scanVertex.segments[j],
-                            1,
-                        )
-                    else:  # Intercepta.
-                        self.topologicalRelations.addRelation(
-                            scanVertex.segments[i],
-                            scanVertex.segments[j],
-                            2,
-                        )
+                    for j in range(i + 1, len(scanVertex.segments)):
+                        if test[i] and test[j]:  # Encosta.
+                            self.topologicalRelations.addRelation(
+                                scanVertex.segments[i],
+                                scanVertex.segments[j],
+                                0,
+                            )
+                        elif test[i] or test[j]:  # Toca.
+                            self.topologicalRelations.addRelation(
+                                scanVertex.segments[i],
+                                scanVertex.segments[j],
+                                1,
+                            )
+                        else:  # Intercepta.
+                            self.topologicalRelations.addRelation(
+                                scanVertex.segments[i],
+                                scanVertex.segments[j],
+                                2,
+                            )
 
                 test.clear()
 
@@ -384,7 +385,7 @@ class Classificator:
                             node.shreve = childNode.shreve
 
                 else:
-                    if len(childSegments) > 2:
+                    if len(childSegments) > 2 and self.params.strahlerOrderType == 1:
                         # Gravando a mensagem de mais de três afluentes no log.
                         self._log_too_many_children(segment, childSegments)
                         self.params.strahlerOrderType = 2
@@ -460,8 +461,10 @@ class Classificator:
                     f"Aviso: a feição FID {feature.featureId + 1} "
                     "não foi processada. Confira a topologia da rede de drenagem."
                 )
+                observation = self.drainage.obs.get_value(feature.featureId)
                 self.drainage.obs.set_value(
-                    feature.featureId + 1, "Feicao nao processada."
+                    feature.featureId,
+                    f"{observation} Feicao nao processada.".strip(),
                 )
                 feature.hasObservation = True
                 result = 1

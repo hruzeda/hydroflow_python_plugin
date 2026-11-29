@@ -42,38 +42,21 @@ class Relation:
         new_item = RelationItem(source, destination, relation_type)
         target_list = self.items if relation_type == 0 else self.err
 
-        if len(target_list) == 0:
-            target_list.append(RelationItem(source, destination, relation_type))
-            return
-
         start = 0
-        end = len(target_list) - 1
-        while start <= end:
+        end = len(target_list)
+        while start < end:
             middle = (start + end) // 2
             item = target_list[middle]
             comp = self.comparePosition(new_item, item)
 
             if comp < 0:
-                if start in (middle, end):
-                    target_list.insert(middle, new_item)
-                    return
-                if start < middle:
-                    end = middle - 1
-                else:
-                    target_list.insert(0, new_item)
-                    return
-
+                end = middle
             elif comp > 0:
-                if middle == len(target_list) - 1:
-                    target_list.append(new_item)
-                    return
-                if start == end:
-                    target_list.insert(middle, new_item)
-                    return
                 start = middle + 1
-
             else:
                 return
+
+        target_list.insert(start, new_item)
 
     def addMouth(self, drainage: Segment, boundary: Segment) -> None:
         # Garantindo que o primeiro argumento é da bacia.

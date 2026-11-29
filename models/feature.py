@@ -22,6 +22,7 @@ class Feature:
         segmentsList: Optional[list[Segment]] = None,
         process: bool = True,
         hasObservation: bool = False,
+        sourceFeatureId: Optional[int] = None,
     ) -> None:
         self.geometry = geometry
         self.featureId = featureId
@@ -36,6 +37,7 @@ class Feature:
         self.segmentsList = segmentsList or []
         self.process = process
         self.hasObservation = hasObservation
+        self.sourceFeatureId = featureId if sourceFeatureId is None else sourceFeatureId
 
     def __str__(self) -> str:
         return (

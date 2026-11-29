@@ -28,31 +28,21 @@ class ScanVertex:
         self.segments = [segment]
 
     def insertSegment(self, segment: Segment) -> None:
-        if not self.segments:
-            self.segments.append(segment)
-            return
-
         start = 0
-        end = len(self.segments) - 1
-        while start <= end:
+        end = len(self.segments)
+        while start < end:
             middle = (start + end) // 2
             item = self.segments[middle]
             comp = segment.compareTo(item)
 
             if comp < 0:
-                if middle == 0 or start == end:
-                    self.segments.insert(middle, segment)
-                    return
-                end = middle - 1
-
+                end = middle
             elif comp > 0:
-                if start >= end:
-                    self.segments.append(segment)
-                    return
                 start = middle + 1
-
             else:
                 return
+
+        self.segments.insert(start, segment)
 
 
 class Scanner:

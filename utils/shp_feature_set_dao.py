@@ -30,7 +30,6 @@ from qgis.PyQt.QtGui import QColor, QFont
 from ..models.attribute import Attribute
 from ..models.feature import Feature
 from ..models.feature_set import FeatureSet
-from ..models.new_feature_attribute import NewFeatureAttributes
 from ..models.observation import Observation
 from ..models.segment import Segment
 from ..models.vertex import Vertex
@@ -57,25 +56,28 @@ class SHPFeatureSetDAO:
         feature_set = FeatureSet(shape_type, filename, layer.wkbType(), obs, layer)
 
         # Montando as feições
-        feature_id = 0
-        for qgs_feature in layer.getFeatures(QgsFeatureRequest()):
+        qgs_features = list(layer.getFeatures(QgsFeatureRequest()))
+        original_count = len(qgs_features)
+        for feature_id, qgs_feature in enumerate(qgs_features):
             geometry = qgs_feature.geometry()
-            if geometry.isMultipart():
-                feature_id = self._parse_multi_part_feature(
+            if geometry.isMultipart() or (
+                not geometry.isNull()
+                and geometry.type() == QgsWkbTypes.PolygonGeometry
+            ):
+                self._parse_multi_part_feature(
                     feature_id,
+                    original_count,
                     feature_set,
                     qgs_feature,
                     geometry,
-                    layer,
                     shape_type,
                     obs,
                 )
 
             else:
                 self._parse_single_part_feature(
-                    feature_id, feature_set, geometry, shape_type, obs
+                    feature_id, feature_set, qgs_feature, geometry, shape_type, obs
                 )
-                feature_id += 1
 
         # Cadastrando demais atributos da figura.
         feature_set.obs = obs
@@ -85,27 +87,39 @@ class SHPFeatureSetDAO:
     def _parse_multi_part_feature(
         self,
         feature_id: int,
+        original_count: int,
         feature_set: FeatureSet,
         qgs_feature: QgsFeature,
         geometry: QgsGeometry,
-        layer: QgsVectorLayer,
         shape_type: int,
         obs: Observation,
-    ) -> int:
+    ) -> None:
         # Lendo as partes.
         parts = self._get_raw_parts(geometry)
-        for part_id, rings_or_lines in enumerate(parts):
+        if not parts:
+            self._parse_single_part_feature(
+                feature_id, feature_set, qgs_feature, geometry, shape_type, obs
+            )
+            return
+
+        for part_id, points in enumerate(parts):
+            part_feature_id = (
+                feature_id
+                if part_id == 0
+                else original_count + len(feature_set.newFeaturesList)
+            )
             feature = Feature(
-                geometry=QgsGeometry.fromMultiPolylineXY(rings_or_lines)
-                if isinstance(rings_or_lines[0], list)
-                else QgsGeometry.fromPolylineXY(rings_or_lines),
-                featureId=feature_id + part_id,
+                geometry=QgsGeometry.fromPolygonXY([points])
+                if geometry.type() == QgsWkbTypes.PolygonGeometry
+                else QgsGeometry.fromPolylineXY(points),
+                featureId=part_feature_id,
                 setId=shape_type,
                 featureType=geometry.wkbType(),
+                sourceFeatureId=qgs_feature.id(),
             )
 
             # Lendo os vértices da parte
-            vertex_list: list[Vertex] = self._parse_vertices(rings_or_lines)
+            vertex_list = self._parse_vertices(points)
 
             # Montando os segmentos.
             segments_list = self._parse_segments(shape_type, feature, vertex_list)
@@ -114,33 +128,32 @@ class SHPFeatureSetDAO:
             feature.segmentsList = segments_list
 
             if part_id == 0:  # Feição original.
-                if part_id < len(parts) - 1:
+                if len(parts) > 1:
                     feature.hasObservation = True
                     obs.set_value(feature_id, "Feição com partes multiplas. Veja: ")
 
                 feature_set.featuresList.append(feature)
             else:  # Adicionar novo registro no ShapeFile.
                 feature.hasObservation = True
-                obs.set_value(part_id, f"Parte da feição FID {feature_id + 1}.")
-
-                feature_set.newFeaturesList.append(feature)
-                feature_set.newFeaturesAttributes.append(
-                    NewFeatureAttributes(
-                        featureId=feature_id + part_id,
-                        attributes=self.read_attributes(layer, qgs_feature.id()),
-                    )
+                obs.set_value(
+                    feature_id,
+                    obs.get_value(feature_id) + f" FID {part_feature_id + 1};",
+                )
+                obs.set_value(
+                    part_feature_id, f"Parte da feição FID {feature_id + 1}."
                 )
 
-        return feature_id + len(parts)
+                feature_set.newFeaturesList.append(feature)
 
     def _get_raw_parts(self, geometry: QgsGeometry) -> list[Any]:
-        if (
-            geometry.wkbType() == QgsWkbTypes.MultiLineString
-            or QgsWkbTypes.flatType(geometry.wkbType()) == QgsWkbTypes.LineGeometry
-        ):
+        if geometry.type() == QgsWkbTypes.PolygonGeometry:
+            if geometry.isMultipart():
+                return [
+                    ring for polygon in geometry.asMultiPolygon() for ring in polygon
+                ]
+            return list(geometry.asPolygon())
+        if geometry.isMultipart():
             return list(geometry.asMultiPolyline())
-        if geometry.wkbType() == QgsWkbTypes.MultiPolygon:
-            return list(geometry.asMultiPolygon())
         return list(geometry.asPolyline())
 
     def _parse_vertices(self, rings_or_lines: list[Any]) -> list[Vertex]:
@@ -173,7 +186,7 @@ class SHPFeatureSetDAO:
 
             # Determine the correct orientation
             if vertex_A.x + self.tolerance < vertex_B.x or (
-                abs(vertex_A.x - vertex_B.x) < self.tolerance
+                not vertex_B.x + self.tolerance < vertex_A.x
                 and vertex_A.y + self.tolerance < vertex_B.y
             ):
                 start, end = vertex_A, vertex_B
@@ -196,28 +209,31 @@ class SHPFeatureSetDAO:
         self,
         feature_id: int,
         feature_set: FeatureSet,
+        qgs_feature: QgsFeature,
         geometry: QgsGeometry,
         shape_type: int,
         obs: Observation,
     ) -> None:
-        vertex_list = (
-            [Vertex(x=point.x(), y=point.y()) for point in geometry.asPolyline()]
-            if not geometry.isNull()
+        vertex_list = self._parse_vertices(
+            geometry.asPolyline()
+            if not geometry.isNull() and not geometry.isMultipart()
             else []
         )
-        if len(vertex_list) == 1:
-            feature = Feature(
-                geometry,
-                featureId=feature_id,
-                setId=shape_type,
-                featureType=geometry.wkbType(),
-                vertexList=vertex_list,
-            )
-
+        feature = Feature(
+            geometry,
+            featureId=feature_id,
+            setId=shape_type,
+            featureType=geometry.wkbType(),
+            vertexList=vertex_list,
+            sourceFeatureId=qgs_feature.id(),
+        )
+        if len(vertex_list) > 1:
+            feature.segmentsList = self._parse_segments(shape_type, feature, vertex_list)
+        elif len(vertex_list) == 1:
             feature.segmentsList = [
                 Segment(  # Montando um segmento degenerado!
                     segmentId=0,
-                    featureId=0,
+                    featureId=feature_id,
                     setId=shape_type,
                     a=vertex_list[0],
                     b=vertex_list[0],
@@ -227,20 +243,12 @@ class SHPFeatureSetDAO:
             if shape_type == 0:  # É bacia. Não processar o elemento!
                 feature.process = False
                 feature.hasObservation = True
-                obs.set_value(0, self.error_msg)
+                obs.set_value(feature_id, self.error_msg)
 
-        else:  # Não tem vertices! Situação de erro do ShapeFile.
-            feature = Feature(
-                geometry,
-                featureId=feature_id,
-                setId=shape_type,
-                featureType=geometry.wkbType(),
-                vertexList=vertex_list,
-            )
+        elif not vertex_list:  # Não tem vertices! Situação de erro do ShapeFile.
             feature.process = False
             feature.hasObservation = True
-
-            obs.set_value(0, self.error_msg)
+            obs.set_value(feature_id, self.error_msg)
 
         feature_set.featuresList.append(feature)
 
@@ -336,6 +344,7 @@ class SHPFeatureSetDAO:
         fields: QgsFields,
         params: Params,
         attributes: Optional[list[Attribute]],
+        observation: str,
     ) -> None:
         # Create a new feature
         copy = QgsFeature(fields, featureId)
@@ -365,6 +374,9 @@ class SHPFeatureSetDAO:
 
         if params.monitorPointEnabled:
             copy.setAttribute("Sharp", feature.sharp)
+
+        if observation and fields.indexFromName("Obs:") >= 0:
+            copy.setAttribute("Obs:", observation)
 
         writer.addFeature(copy)
 
@@ -399,11 +411,12 @@ class SHPFeatureSetDAO:
             self.copy_feature(
                 featureCount,
                 feature,
-                feature_set.raw.getFeature(feature.featureId),
+                feature_set.raw.getFeature(feature.sourceFeatureId),
                 writer,
                 fields,
                 params,
                 None,
+                feature_set.obs.get_value(feature.featureId),
             )
             featureCount += 1
 
@@ -412,11 +425,12 @@ class SHPFeatureSetDAO:
             self.copy_feature(
                 featureCount,
                 new_feature,
-                feature_set.raw.getFeature(new_feature.featureId),
+                feature_set.raw.getFeature(new_feature.sourceFeatureId),
                 writer,
                 fields,
                 params,
-                feature_set.getNewFeatureAttributes(new_feature.featureId),
+                None,
+                feature_set.obs.get_value(new_feature.featureId),
             )
             featureCount += 1
 
